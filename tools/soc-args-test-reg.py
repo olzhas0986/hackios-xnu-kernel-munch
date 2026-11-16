@@ -169,6 +169,19 @@ class RegisterCells(unittest.TestCase):
                            if not line.startswith(('soc_ipcc=', 'soc_ipa_base=', 'soc_gsi_base=', 'soc_rsc=')))
         self.succeeds(dt, expected)
 
+    def test_cmd_db_named_by_its_address(self):
+        # POCO F4's tree: reserved-memory@80860000 with compatible qcom,cmd-db, no node called cmd_db
+        dt = tree(2, 2)
+        node = reserved(dt)[1].pop('cmd_db')
+        node[0]['compatible'] = compat('qcom,cmd-db')
+        reserved(dt)[1]['reserved-memory@80860000'] = node
+        self.succeeds(dt)
+
+    def test_cmd_db_absent(self):
+        dt = tree(2, 2)
+        reserved(dt)[1].pop('cmd_db')
+        self.succeeds(dt, EXPECTED.replace('soc_cmd_db=0x80860000\n', ''))
+
 
 if __name__ == '__main__':
     unittest.main()

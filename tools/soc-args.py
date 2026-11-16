@@ -152,11 +152,13 @@ def main():
         if 'phandle' in props:
             by_phandle[u32(props['phandle'])] = (path, props)
 
-    def reserved(leaf, arg):
+    def reserved(leaf, arg, compatible=None):
         path, _ = find_named(nodes, leaf)
+        if path is None and compatible:                 # a tree that names it by address only (POCO F4's
+            path, _ = find(nodes, compatible)           # reserved-memory@80860000) still says what it is
         address(arg, reg_address(nodes, path))
 
-    reserved('cmd_db', 'soc_cmd_db')
+    reserved('cmd_db', 'soc_cmd_db', 'qcom,cmd-db')
     reserved('mpss', 'soc_mpss_mem')
     reserved('ipa_gsi', 'modem_ipa_fw_at')              # where the IPA's firmware is loaded (the ipa_gsi reservation)
     _, smem = find(nodes, 'qcom,smem')
