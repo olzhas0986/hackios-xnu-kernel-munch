@@ -15,6 +15,7 @@ open     devices/redwood/prebuilt/BootShim.bin   built from the shim of Mu-Silic
 # --- a description of the hardware ------------------------------------------------------------------------
 pending  devices/redwood/prebuilt/device-tree.dtb          the phone's device tree, compiled from Linux sources that are GPL-2.0; confirm the headers, or have each user pull it from their own phone as tools/soc-args.py already does
 pending  devices/redwood/uefi/files/Resources/DTBs/redwood.dtb   the same device tree, for the UEFI build
+pending  devices/munch/uefi/files/Resources/DTBs/munch.dtb       the POCO F4's device tree, from /sys/firmware/fdt of its running Android, compiled from Linux sources that are GPL-2.0; the same question as redwood's
 
 # --- the touch controller's firmware, compiled into a driver ---------------------------------------------
 pending  drivers/input/hakios.focaltech_fw.h   FocalTech's firmware as a C array, from a blob on the phone: the kernel (hakios.goodix.c) includes it, so it cannot simply be removed; owner to decide between a licence from the vendor and loading the blob from the phone at run time like the rest of the firmware
@@ -22,6 +23,7 @@ pending  drivers/input/hakios.focaltech_fw.h   FocalTech's firmware as a C array
 # --- proprietary: Qualcomm's and Xiaomi's, taken out of the phone's own UEFI; not for a public tree ---------
 vendor   devices/redwood/uefi/files/Binaries/redwood/*       UEFI drivers extracted from the vendor's xbl firmware (QcomPkg, MiPkg, RawFiles and the EDK2 modules as the vendor built them)
 vendor   devices/redwood/prebuilt/SILICIUM_UEFI.fd           the built UEFI image: carries those drivers
+vendor   devices/munch/uefi/files/Binaries/munch/*           the POCO F4's, extracted by devices/munch/uefi/extract-xbl.py from its own xbl; the device's .gitignore keeps them out
 
 # --- everything that can write to the phone's storage: a short list, each limited in code --------------------
 # (the default run writes one thing: the loader's own log into the phone's logdump partition)
