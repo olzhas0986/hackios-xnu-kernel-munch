@@ -109,13 +109,19 @@ block_start(void)
 	block_parts_kept = 0;
 	block_tables();
 	/* the logical units: the block devices that are not partitions of another */
-	if (!EFI_ERROR(BS->locate_handle_buffer(ByProtocol, &blk_guid, NULL, &count, &handles))) {
+	if (EFI_ERROR(BS->locate_handle_buffer(ByProtocol, &blk_guid, NULL, &count, &handles))) {
+		print("ufs: the firmware has no Block I/O at all\n");
+	} else {
+		print("ufs: %d Block I/O handles\n", count);
 		for (uint64_t i = 0; i < count && nunits < BLOCK_MAX_UNITS; i++) {
 			efi_block_io *bio;
 			efi_device_path *dp = NULL;
 
 			if (EFI_ERROR(BS->handle_protocol(handles[i], &blk_guid, (void **)&bio)) || bio->media->logical ||
 			    bio->media->block_size == 0 || bio->media->block_size > BLOCK_BUFFER_SIZE) {
+				if (!EFI_ERROR(BS->handle_protocol(handles[i], &blk_guid, (void **)&bio)) && !bio->media->logical) {
+					print("ufs: handle %d left out: blocks of %d bytes\n", i, (uint64_t)bio->media->block_size);
+				}
 				continue;
 			}
 			units[nunits].bio = bio;
