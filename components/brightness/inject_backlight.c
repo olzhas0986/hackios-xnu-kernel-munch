@@ -33,6 +33,8 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <mach-o/dyld.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdbool.h>
@@ -57,6 +59,13 @@ static SEL complete_sel;
 static void
 say(const char *text)
 {
+	/* the console is where the run's log is taken from; SpringBoard's stderr goes nowhere */
+	int fd = open("/dev/console", O_WRONLY | O_NOCTTY);
+
+	if (fd >= 0) {
+		write(fd, text, strlen(text));
+		close(fd);
+	}
 	write(2, text, strlen(text));
 }
 
@@ -236,39 +245,89 @@ timeout(id self, SEL selector, double base)
 	return t > 0 ? t + 24 * 60 * 60 : t;
 }
 
-static void
+static bool
 idle_timer_init(void)
 {
 	Class timer = objc_getClass("SBBacklightIdleTimer");
+
+	if (timer == NULL) {
+		return false;   /* not loaded yet: tried again */
+	}
 	Method m = timer ? class_getInstanceMethod(timer, sel_registerName("_effectiveTimeoutForBaseTimeout:")) : NULL;
 	char types[32] = "?", line[160];
 
 	if (m == NULL || !types_of(m, types, sizeof(types)) || strcmp(types, "d@:d") != 0) {
 		snprintf(line, sizeof(line), "hakios: SpringBoard: no -[SBBacklightIdleTimer _effectiveTimeoutForBaseTimeout:] (%s); idle timer left alone\n", types);
 		say(line);
-		return;
+		return true;
 	}
 	original_timeout = (timeout_fn)method_getImplementation(m);     /* (kept before ours can be called) */
 	method_setImplementation(m, (IMP)timeout);
 	say("hakios: SpringBoard: the idle timer dims and sleeps a day later\n");
+	return true;
 }
 
-__attribute__((constructor)) static void
-backlight_init(void)
+/*
+ * Backlight Services' own watchdogs (the transition state machine's "BLS TSM watchdog" among them) are all
+ * scheduled through -[BLSHWatchdogProvider scheduleWatchdogWithDelegate:explanation:timeout:], each with the
+ * time an iPhone takes for that step. Drawn in software on a phone without its GPU, the first frames of the
+ * lock screen take far longer, and the watchdog aborts SpringBoard in a loop. Each one is given
+ * WATCHDOG_SCALE times its time: a step that never ends still ends SpringBoard, only later.
+ */
+#define WATCHDOG_SCALE  30.0
+typedef id (*schedule_fn)(id, SEL, id, id, double);
+static schedule_fn original_schedule;
+
+static id
+schedule(id self, SEL _cmd, id delegate, id explanation, double timeout)
+{
+	return original_schedule(self, _cmd, delegate, explanation, timeout * WATCHDOG_SCALE);
+}
+
+static bool
+watchdog_init(void)
+{
+	Class provider = objc_getClass("BLSHWatchdogProvider");
+
+	if (provider == NULL) {
+		return false;
+	}
+	Method m = provider ? class_getInstanceMethod(provider,
+	    sel_registerName("scheduleWatchdogWithDelegate:explanation:timeout:")) : NULL;
+	char types[32] = "?", line[160];
+
+	if (m == NULL || !types_of(m, types, sizeof(types)) || strlen(types) != 6 ||
+	    (types[0] != 'v' && types[0] != '@') || strcmp(types + 1, "@:@@d") != 0) {
+		snprintf(line, sizeof(line), "hakios: SpringBoard: no -[BLSHWatchdogProvider scheduleWatchdogWithDelegate:explanation:timeout:] "
+		    "(%s); backlight watchdogs left alone\n", types);
+		say(line);
+		return true;
+	}
+	original_schedule = (schedule_fn)method_getImplementation(m);
+	method_setImplementation(m, (IMP)schedule);
+	say("hakios: SpringBoard: backlight watchdogs wait 30 times as long\n");
+	return true;
+}
+
+static bool
+display_init(void)
 {
 	Class interface = objc_getClass("BLSHOSDisplayInterface");
+
+	if (interface == NULL) {
+		return false;
+	}
 	SEL transition_sel = sel_registerName("transitionToDisplayMode:withDuration:didChangeAlwaysOnBrightnessCurve:");
 	Method m = interface ? class_getInstanceMethod(interface, transition_sel) : NULL;
 	Method done;
 	char types[32] = "?", done_types[32] = "?", line[256];
 
-	idle_timer_init();
 	mode_name_init();
 	complete_sel = sel_registerName("didCompleteTransitionToDisplayMode:withError:");
 	done = interface ? class_getInstanceMethod(interface, complete_sel) : NULL;
 	if (m == NULL || done == NULL) {
 		say("hakios: SpringBoard: no BLSHOSDisplayInterface display mode methods; backlight left alone\n");
-		return;
+		return true;
 	}
 	if (!types_of(m, types, sizeof(types)) || !types_of(done, done_types, sizeof(done_types)) ||
 	    strcmp(types + 4, "d@?") != 0 || strncmp(types, "v@:", 3) != 0 || !is_integer(types[3]) ||
@@ -276,11 +335,64 @@ backlight_init(void)
 		snprintf(line, sizeof(line), "hakios: SpringBoard: display mode methods are %s / %s; backlight left alone\n",
 		    types, done_types);
 		say(line);
-		return;
+		return true;
 	}
 	mode_is_32 = types[3] == 'i' || types[3] == 'I';
 	original_transition = (transition_fn)method_getImplementation(m);
 	method_setImplementation(m, (IMP)transition);
 	snprintf(line, sizeof(line), "hakios: SpringBoard: display mode changes complete after their ramp (%s)\n", types);
 	say(line);
+	return true;
+}
+
+/*
+ * The classes are Backlight Services' and SpringBoard's, and the framework that has them may be loaded after this
+ * library's constructor runs: each hook is put in once its class is there -- tried now, at every image loaded, and
+ * every 200 ms for the first two minutes.
+ */
+static bool idle_done, watchdog_done, display_done;
+static int tries;
+
+static void
+hooks_try(void)
+{
+	idle_done = idle_done || idle_timer_init();
+	watchdog_done = watchdog_done || watchdog_init();
+	display_done = display_done || display_init();
+}
+
+static void
+image_added(const struct mach_header *header, intptr_t slide)
+{
+	(void)header;
+	(void)slide;
+	if (!(idle_done && watchdog_done && display_done)) {
+		hooks_try();
+	}
+}
+
+static void
+retry(void *context)
+{
+	(void)context;
+	hooks_try();
+	if (!(idle_done && watchdog_done && display_done)) {
+		if (++tries < 600) {
+			dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC),
+			    dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), NULL, retry);
+		} else {
+			say("hakios: SpringBoard: a backlight class never came; its hook is not in\n");
+		}
+	}
+}
+
+__attribute__((constructor)) static void
+backlight_init(void)
+{
+	hooks_try();
+	if (!(idle_done && watchdog_done && display_done)) {
+		say("hakios: SpringBoard: backlight classes not loaded yet; hooked as they come\n");
+		_dyld_register_func_for_add_image(image_added);
+		retry(NULL);
+	}
 }
