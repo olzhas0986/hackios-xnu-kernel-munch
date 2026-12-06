@@ -8,6 +8,8 @@
 #   tools/qemu-kernel.sh --ramdisk OUT.img --boot-args rd=md0 KERNEL
 #
 # XNU_CLANG_DIR: the directory of clang and ld64.lld (default: where clang is found).
+# FW: a directory whose files go into /fw, where the kernel's drivers look for a phone's firmware (the
+#     vendor's: firmware/BOARD/fw, never committed; bsd/dev/board/adreno.c reads the GPU's there).
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 out=$(realpath -m "${1:?usage: tools/qemu-root.sh OUT.img}")
@@ -27,6 +29,10 @@ done
 mkdir -p "$W/root/sbin" "$W/root/dev" "$W/root/etc" "$W/root/mnt" "$W/root/tmp"
 printf '%s\n' "This root was made by tools/qemu-root.sh: an APFS image of nothing of Apple's, with" \
 	"/sbin/launchd, which is tools/qemu-init/, and /dev, where the kernel mounts devfs." > "$W/root/etc/motd"
+if [ -n "${FW:-}" ]; then
+	mkdir -p "$W/root/fw"
+	cp "$FW"/* "$W/root/fw/"
+fi
 python3 "$HERE/kernel/host/llvm/place-kernel.py" --program "$W/init.lld" "$W/root/sbin/launchd" > /dev/null
 chmod 755 "$W/root/sbin/launchd"
 python3 "$HERE/tools/apfs/mkapfs.py" -o "$out" Root="$W/root" | tail -1
