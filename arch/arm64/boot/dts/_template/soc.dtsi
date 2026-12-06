@@ -17,6 +17,8 @@
 		gcc = <0x00100000>;             // clock-controller@100000 (qcom,CODENAME-gcc); the only key of this section
 		                                // that the part drivers need
 		gcc-disp-ahb-cbcr = <0x27004>;  // gcc_disp_ahb_clk: its .halt_reg
+		// gcc-xo-div4-cbcr = <0x4300c>; // optional, for gpu-a660: the frequency counter's time base (debugcc's
+		//                              // xo_div4_cbcr), 0x6200c when left out
 		dispcc = <0x0af00000>;          // clock-controller@af00000 (qcom,CODENAME-dispcc)
 		dispcc-mdss-gdscr = <0x3000>;   // the display block's power switch (mdss_core_gdsc): its .gdscr
 		dispcc-mdss-ahb-cbcr = <0x2080>; // disp_cc_mdss_ahb_clk
@@ -168,6 +170,7 @@
 		cx-misc = <0x03d9e000>;         // qcom,kgsl-3d0, reg "cx-misc"
 		rscc = <0x03de0000>;            // qcom,kgsl-3d0, reg "rscc"
 		smmu = <0x03da0000>;            // the GPU's SMMU (kgsl-smmu)
+		// smmu-size = <0x10000>;       // optional: its reg's size, 0x20000 when left out (SM8250's is 0x10000)
 		pdc = <0x0b290000>;             // qcom,gmu, reg "kgsl_gmu_pdc_cfg"
 		qfprom = <0x00780000>;          // the fuses (qfprom), where the board's gpu { } speed-fuse and gaming-fuse are
 		tsens = <0x0c265000>;           // optional: the TSENS controller with the GPU's sensors, read once a minute
