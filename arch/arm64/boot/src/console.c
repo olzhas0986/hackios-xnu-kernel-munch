@@ -37,7 +37,7 @@ console_banner(void)
 	console_attribute(EFI_TEXT_ATTRIBUTE(EFI_TEXT_LIGHTCYAN, EFI_TEXT_BLACK));
 	print("+--------------------------------------------------+\n");
 	console_attribute(EFI_TEXT_ATTRIBUTE(EFI_TEXT_LIGHTGRAY, EFI_TEXT_BLACK));
-	print("  Open XNU boot environment  /  POCO X5 Pro\n\n");
+	/* (the phone's name follows once the loader knows which it is: loader.c) */
 }
 
 static void

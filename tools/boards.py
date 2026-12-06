@@ -1260,7 +1260,7 @@ def platforms_text(socs, boards):
             continue
         loader, platform = board['loader'], socs[name]['platform']
         symbol = 'platform_' + name.replace('-', '_')
-        fields = [f'.name = {c_string(name)}',
+        fields = [f'.name = {c_string(name)}', f'.description = {c_string(board["description"])}',
                   f'.io_base = {platform["io_base"]:#010x}', f'.io_size = {platform["io_size"]:#010x}',
                   f'.gic_dist = {platform["gic_dist"]:#010x}', f'.gic_redist = {platform["gic_redist"]:#010x}']
         for key in ('gic_redist_size', 'gic_redist_stride', 'uart', 'ufs'):

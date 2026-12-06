@@ -4,6 +4,7 @@
 
 struct platform {
 	const char *name;
+	const char *description;        /* the board file's description: "Xiaomi POCO F4" */
 	uint64_t io_base, io_size;       /* one window covering the SoC peripherals */
 	uint64_t gic_dist, gic_redist;   /* GICv3 */
 	uint64_t gic_redist_size;        /* the redistributors' region, 0 = 1 MB (8 GICv3 frames of 128 KB) */

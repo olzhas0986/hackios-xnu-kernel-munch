@@ -97,6 +97,7 @@ efi_main(efi_handle image, efi_system_table *st)
 			print("display: unknown framebuffer; keeping the firmware mode\n");
 		print("display %d x %d at %x\n", (uint64_t)SCREEN.width, (uint64_t)SCREEN.height, SCREEN.base);
 	}
+	print("  Open XNU boot environment  /  %s\n\n", PLAT->description != NULL ? PLAT->description : PLAT->name);
 	print("platform %s\n", PLAT->name);
 
 	install_exception_hook();
