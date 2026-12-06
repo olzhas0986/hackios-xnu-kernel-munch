@@ -12,6 +12,7 @@
 struct adreno_speed { uint32_t khz, level; };
 struct adreno_board_profile {
 	const char *board, *model, *firmware_directory;
+	const char *firmware_prefix;            /* "a660", "a650": the start of the firmware files' names */
 	const char *alt_model;                  /* what the speed bins alt_bins are sold as (NULL: none) */
 	uint32_t alt_bins[2];
 	uint32_t chip_id, gmem_bytes, primitive_fifo, hang_cycles;
@@ -47,6 +48,7 @@ adreno_profile_for_board(void)
 	p->board = board->name;
 	p->model = board->gpu.model;
 	p->firmware_directory = board->gpu.firmware;
+	p->firmware_prefix = board->gpu.firmware_prefix ? board->gpu.firmware_prefix : "a660";
 	p->alt_model = board->gpu.alt_model;
 	p->alt_bins[0] = board->gpu.alt_bins[0];
 	p->alt_bins[1] = board->gpu.alt_bins[1];

@@ -88,7 +88,7 @@ SOC_SCHEMA = {
                  'ufs': (U64, False),
                  'cores': (int, True), 'core_shift': (int, True), 'small_cores': (int, False),
                  'psci': (('smc', 'hvc'), True), 'timeout_scale': (int, False)},
-    'clocks': {'gcc': (int, True), 'gcc_disp_ahb_cbcr': (int, False), 'dispcc': (int, False),
+    'clocks': {'gcc': (int, True), 'gcc_disp_ahb_cbcr': (int, False), 'gcc_xo_div4_cbcr': (int, False), 'dispcc': (int, False),
                'dispcc_mdss_gdscr': (int, False), 'dispcc_mdss_ahb_cbcr': (int, False),
                'dispcc_mdss_pclk0_cbcr': (int, False), 'dispcc_mdss_mdp_cbcr': (int, False)},
     'display': {'dsi0': (int, True), 'intf1': (int, False), 'scanout_pipe': (int, False), 'scanout_flush_bit': (int, False),
@@ -97,7 +97,8 @@ SOC_SCHEMA = {
     'spmi': {'core': (int, True), 'cnfg': (int, True), 'observer': (int, True), 'channels': (int, False),
              'ee': (int, False), 'channel_map': (int, False), 'bus': (int, False)},
     'adreno': {'gpu': (int, True), 'gmu': (int, True), 'gpucc': (int, True), 'cx_misc': (int, True), 'rscc': (int, True),
-               'smmu': (int, True), 'pdc': (int, True), 'qfprom': (int, True), 'tsens': (int, False)},
+               'smmu': (int, True), 'smmu_size': (int, False), 'pdc': (int, True), 'qfprom': (int, True),
+               'tsens': (int, False)},
     'pins': {'tlmm': (int, True), 'tiles': ([int], False), 'tile_of': ([int], False)},
     'smmu': {'apps': (int, True), 'audio_stream': ([int], False), 'wifi_stream': ([int], False),
              'camera_stream': ([int], False)},
@@ -159,7 +160,8 @@ BOARD_SCHEMA = {
     'rtc': {'peripheral': (int, True), 'name': (str, False)},
     'adsp': {'firmware': (str, True), 'memory': (int, True), 'memory_size': (int, True),
              'charge_counter_divisor': (int, False)},
-    'gpu': {'model': (str, True), 'chip_id': (int, True), 'firmware': (str, True), 'gmem_kb': (int, True),
+    'gpu': {'model': (str, True), 'chip_id': (int, True), 'firmware': (str, True), 'firmware_prefix': (str, False),
+            'gmem_kb': (int, True),
             'primitive_fifo': (int, True), 'hang_cycles': (int, True), 'uche_cmdq_config': (int, False),
             'speed_fuse': (int, True), 'gaming_fuse': (int, True), 'highest_bank_bit': (int, True),
             'gcc_debug_gpucc': (int, True), 'zap_must_authenticate': (bool, False),
@@ -820,6 +822,8 @@ def load(problems=None):
                 problems.add(f'{rel} [gpu]', 'speeds_khz: from the slowest up, none of them 0')
             elif not 1 <= gpu['default_speed'] <= len(speeds):
                 problems.add(f'{rel} [gpu]', f'default_speed: which of speeds_khz, 1 to {len(speeds)}')
+            if 'firmware_prefix' in gpu and not re.fullmatch(r'a6[0-9]{2}', gpu['firmware_prefix']):
+                problems.add(f'{rel} [gpu]', 'firmware_prefix: the start of the firmware files\' names, a650, a660 ...')
             if not re.fullmatch(r'[A-Za-z0-9._-]+', gpu['firmware']):
                 problems.add(f'{rel} [gpu]', 'firmware: the name of a directory of the small image, without slashes')
             if gpu['chip_id'] == 0:
@@ -981,7 +985,8 @@ def table_text(socs, boards):
         if clocks:
             out += [
                 '\t\t.clocks = {',
-                f'\t\t\t.gcc = {clocks["gcc"]:#010x}, .gcc_disp_ahb_cbcr = {clocks.get("gcc_disp_ahb_cbcr", 0):#x},',
+                f'\t\t\t.gcc = {clocks["gcc"]:#010x}, .gcc_disp_ahb_cbcr = {clocks.get("gcc_disp_ahb_cbcr", 0):#x}, '
+                f'.gcc_xo_div4_cbcr = {clocks.get("gcc_xo_div4_cbcr", 0):#x},',
                 f'\t\t\t.dispcc = {clocks.get("dispcc", 0):#010x}, .dispcc_mdss_gdscr = {clocks.get("dispcc_mdss_gdscr", 0):#x},',
                 f'\t\t\t.dispcc_mdss_ahb_cbcr = {clocks.get("dispcc_mdss_ahb_cbcr", 0):#x},',
             ]
@@ -1035,6 +1040,7 @@ def table_text(socs, boards):
                     f'\t\t\t.gpu = {adreno["gpu"]:#010x}, .gmu = {adreno["gmu"]:#010x}, .gpucc = {adreno["gpucc"]:#010x},',
                     f'\t\t\t.cx_misc = {adreno["cx_misc"]:#010x}, .rscc = {adreno["rscc"]:#010x}, .smmu = {adreno["smmu"]:#010x},',
                     f'\t\t\t.pdc = {adreno["pdc"]:#010x}, .qfprom = {adreno["qfprom"]:#010x}, .tsens = {adreno.get("tsens", 0):#010x},',
+                    f'\t\t\t.smmu_size = {adreno.get("smmu_size", 0):#x},',
                     '\t\t},']
         pins = soc.get('pins')
         if pins:
@@ -1193,7 +1199,8 @@ def table_text(socs, boards):
         if gpu:
             out += [
                 '\t\t.gpu = {',
-                f'\t\t\t.model = {c_string(gpu["model"])}, .firmware = {c_string(gpu["firmware"])},',
+                f'\t\t\t.model = {c_string(gpu["model"])}, .firmware = {c_string(gpu["firmware"])}, '
+                f'.firmware_prefix = {c_string(gpu.get("firmware_prefix", "a660"))},',
             ]
             if 'alt_model' in gpu:
                 bins = (gpu['alt_bins'] * 2)[:2]        # (one bin: twice, an empty place would be bin 0)

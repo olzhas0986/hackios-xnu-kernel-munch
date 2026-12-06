@@ -103,6 +103,7 @@ struct hakios_board {
 	/* the clocks the display block's registers need (soc: clocks { }) */
 	struct {
 		uint32_t gcc, gcc_disp_ahb_cbcr;
+		uint32_t gcc_xo_div4_cbcr;     /* the frequency counter's time base (gcc_xo_div4_clk); 0: 0x6200c, as on SC7280 */
 		uint32_t dispcc, dispcc_mdss_gdscr, dispcc_mdss_ahb_cbcr;
 		uint32_t dispcc_mdss_pclk0_cbcr, dispcc_mdss_mdp_cbcr;  /* only looked at (display_probe=1); 0: not known */
 	} clocks;
@@ -135,12 +136,14 @@ struct hakios_board {
 		uint32_t gpu, gmu, gpucc, cx_misc, rscc, smmu, pdc;
 		uint32_t qfprom;                /* the fuses, where the speed and gaming bins are */
 		uint32_t tsens;                 /* the TSENS controller with the GPU's two sensors; 0: not read */
+		uint32_t smmu_size;             /* the GPU's SMMU's register space; 0: 0x20000 (SC7280's) */
 	} adreno;
 
 	/* the GPU (board: gpu { }) */
 	struct {
 		const char *model;              /* "Adreno 642" */
-		const char *firmware;           /* the small image's directory with a660_gmu.bin, a660_sqe.fw, a660_zap.* */
+		const char *firmware;           /* the small image's directory with PREFIX_gmu.bin, PREFIX_sqe.fw, PREFIX_zap.* */
+		const char *firmware_prefix;    /* the start of those files' names: "a660" (the default), "a650" */
 		const char *alt_model;          /* what the parts with the speed bins alt_bins are sold as; NULL: none */
 		uint32_t alt_bins[2];
 		uint32_t chip_id, gmem_bytes;

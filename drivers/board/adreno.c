@@ -117,6 +117,27 @@
 
 static const struct adreno_board_profile *gpu_profile;
 
+/* A firmware file's name: the board's prefix (gpu { } firmware-prefix, "a660" when none) and what follows it. */
+static const char *
+fw_name(const char *rest)
+{
+	static char names[4][32];
+	static unsigned next;
+	char *name = names[next++ % 4];
+
+	snprintf(name, sizeof(names[0]), "%s_%s", gpu_profile ? gpu_profile->firmware_prefix : "a660", rest);
+	return name;
+}
+
+/*
+ * The A660 family (chip 6.6.x, Linux's ADRENO_6XX_GEN4) has a hub in its clock controller (gpu_cc_hub_*, gpu_cc_cb):
+ * the A650 (6.5.x, GEN3: SM8250) has none of it, and nothing of it is read or written there (gpucc-sm8250.c). Nor
+ * are the 3D core's registers that Linux's a6xx_hw_init writes for the A660 family alone (adreno_is_a660_family):
+ * CP_LPAC_PROG_FIFO_SIZE, CP_CHICKEN_DBG and the second RBBM_GBIF_CLIENT_QOS_CNTL.
+ */
+#define GPU_IS_A660_FAMILY      (gpu_profile == NULL || (gpu_profile->chip_id >> 16 & 0xff) >= 6)
+#define GPUCC_HAS_HUB           GPU_IS_A660_FAMILY
+
 static uint32_t last_step, skip_steps, pause_ms = 2200, fine, watch_seconds = 20;
 static uint32_t step;                   /* the one being performed */
 static uint32_t speed_bin;              /* which of the GPUs of this kind the fuses say this is (step 2) */
@@ -508,16 +529,20 @@ step_gpucc(void)
 	get(&gpucc, "pll1 multiplier", GPUCC_PLL1_MODE + 4);
 	get(&gpucc, "gmu_clk_src command", GPUCC_GMU_RCGR);
 	get(&gpucc, "gmu_clk_src source", GPUCC_GMU_RCGR + 4);
-	get(&gpucc, "hub_clk_src command", GPUCC_HUB_RCGR);
-	get(&gpucc, "hub_clk_src source", GPUCC_HUB_RCGR + 4);
+	if (GPUCC_HAS_HUB) {
+		get(&gpucc, "hub_clk_src command", GPUCC_HUB_RCGR);
+		get(&gpucc, "hub_clk_src source", GPUCC_HUB_RCGR + 4);
+	}
 	get(&gpucc, "cxo_aon", GPUCC_CXO_AON_CBCR);
 	get(&gpucc, "gx_gmu", GPUCC_GX_GMU_CBCR);
 	get(&gpucc, "ahb", GPUCC_AHB_CBCR);
 	get(&gpucc, "cx_gmu", GPUCC_CX_GMU_CBCR);
 	get(&gpucc, "cxo", GPUCC_CXO_CBCR);
-	get(&gpucc, "cb", GPUCC_CB_CBCR);
-	get(&gpucc, "hub_aon", GPUCC_HUB_AON_CBCR);
-	get(&gpucc, "hub_cx_int", GPUCC_HUB_CX_INT_CBCR);
+	if (GPUCC_HAS_HUB) {
+		get(&gpucc, "cb", GPUCC_CB_CBCR);
+		get(&gpucc, "hub_aon", GPUCC_HUB_AON_CBCR);
+		get(&gpucc, "hub_cx_int", GPUCC_HUB_CX_INT_CBCR);
+	}
 	get(&gpucc, "smmu vote", GPUCC_SMMU_VOTE_CBCR);
 	return true;
 }
@@ -685,16 +710,16 @@ step_clocks(void)
 
 	announce("in the GPU's clock controller: the GMU's clock to 200 MHz, the hub's to 150 MHz");
 	if (!clock_source("gmu_clk_src", GPUCC_GMU_RCGR, RCG_GPLL0_DIV(3)) ||       /* 300 MHz / 1.5 */
-	    !clock_source("hub_clk_src", GPUCC_HUB_RCGR, RCG_GPLL0_DIV(4))) {       /* 300 MHz / 2 */
+	    (GPUCC_HAS_HUB && !clock_source("hub_clk_src", GPUCC_HUB_RCGR, RCG_GPLL0_DIV(4)))) {   /* 300 MHz / 2 */
 		return false;
 	}
 
 	announce("in the GPU's clock controller: the clocks of the GMU and of the SMMU on");
-	if (!clock_on(&gpucc, "cb", GPUCC_CB_CBCR, false) ||
+	if ((GPUCC_HAS_HUB && !clock_on(&gpucc, "cb", GPUCC_CB_CBCR, false)) ||
 	    !clock_on(&gpucc, "cxo", GPUCC_CXO_CBCR, true) ||
 	    !clock_on(&gpucc, "ahb", GPUCC_AHB_CBCR, false) ||
-	    !clock_on(&gpucc, "hub_aon", GPUCC_HUB_AON_CBCR, true) ||
-	    !clock_on(&gpucc, "hub_cx_int", GPUCC_HUB_CX_INT_CBCR, true) ||
+	    (GPUCC_HAS_HUB && !clock_on(&gpucc, "hub_aon", GPUCC_HUB_AON_CBCR, true)) ||
+	    (GPUCC_HAS_HUB && !clock_on(&gpucc, "hub_cx_int", GPUCC_HUB_CX_INT_CBCR, true)) ||
 	    !clock_on(&gpucc, "cx_gmu", GPUCC_CX_GMU_CBCR, true) ||
 	    !clock_on(&gpucc, "smmu vote", GPUCC_SMMU_VOTE_CBCR, false)) {
 		return false;
@@ -715,7 +740,8 @@ step_clocks(void)
 #define GCC_DEBUG_MUX_GPUCC     (gpu_profile ? gpu_profile->gcc_debug_gpucc : 0x146)
 #define GCC_DEBUG_DIV           0x62004         /* [3:0] divider - 1; both controllers divide by 2 */
 #define GCC_DEBUG_CBCR          0x62008
-#define GCC_XO_DIV4_CBCR        0x6200c         /* the counter's time base: the crystal / 4, 4.8 MHz */
+/* the counter's time base: the crystal / 4, 4.8 MHz (soc: clocks { } gcc-xo-div4-cbcr; SM8250's is 0x4300c) */
+#define GCC_XO_DIV4_CBCR        (hakios_board()->clocks.gcc_xo_div4_cbcr ? hakios_board()->clocks.gcc_xo_div4_cbcr : 0x6200c)
 #define GCC_MEASURE_CTL         0x62038         /* [19:0] how many ticks of the time base to count for */
 #define MEASURE_RUN             (1u << 20)
 #define MEASURE_CLEAR           (1u << 21)
@@ -727,12 +753,13 @@ step_clocks(void)
 #define GPUCC_DEBUG_DIV         0x10fc
 #define GPUCC_DEBUG_CBCR        0x1100
 #define GPUCC_DEBUG_MUX         0x1568          /* [7:0] which of the GPU's clocks */
-#define GPUCC_DEBUG_CXO_AON     0x0b
-#define GPUCC_DEBUG_GX_GFX3D    0x0d            /* the 3D core's own clock */
-#define GPUCC_DEBUG_GX_GMU      0x11
-#define GPUCC_DEBUG_AHB         0x12
-#define GPUCC_DEBUG_CX_GMU      0x1a
-#define GPUCC_DEBUG_CXO         0x1b
+/* the A660 family's selectors (SC7280); the A650's (SM8250) are the vendor's debugcc-kona.c ones */
+#define GPUCC_DEBUG_CXO_AON     (GPU_IS_A660_FAMILY ? 0x0b : 0x0a)
+#define GPUCC_DEBUG_GX_GFX3D    (GPU_IS_A660_FAMILY ? 0x0d : 0x0b)      /* the 3D core's own clock */
+#define GPUCC_DEBUG_GX_GMU      (GPU_IS_A660_FAMILY ? 0x11 : 0x0f)
+#define GPUCC_DEBUG_AHB         (GPU_IS_A660_FAMILY ? 0x12 : 0x10)
+#define GPUCC_DEBUG_CX_GMU      (GPU_IS_A660_FAMILY ? 0x1a : 0x18)
+#define GPUCC_DEBUG_CXO         (GPU_IS_A660_FAMILY ? 0x1b : 0x19)
 #define GPUCC_DEBUG_HUB_CX_INT  0x1c
 #define GPUCC_DEBUG_CB          0x26
 #define GPUCC_DEBUG_HUB_AON     0x27
@@ -832,15 +859,22 @@ measure_quietly(uint32_t select)
 static bool
 measure_clocks(void)
 {
-	static const struct {
+	const struct {          /* (not static: the selectors depend on the GPU) */
 		const char *name;
 		uint32_t select;
+		bool hub;               /* the A660 family's hub alone */
 	} clocks[] = {
-		{ "cx_gmu (200 MHz was asked for)", GPUCC_DEBUG_CX_GMU }, { "hub_cx_int (from 150 MHz)", GPUCC_DEBUG_HUB_CX_INT },
-		{ "hub_aon", GPUCC_DEBUG_HUB_AON }, { "cb", GPUCC_DEBUG_CB }, { "cxo_aon", GPUCC_DEBUG_CXO_AON },
-		{ "gx_gmu (should be off)", GPUCC_DEBUG_GX_GMU }, { "ahb, THE ONE IN QUESTION,", GPUCC_DEBUG_AHB },
+		{ "cx_gmu (200 MHz was asked for)", GPUCC_DEBUG_CX_GMU, false },
+		{ "hub_cx_int (from 150 MHz)", GPUCC_DEBUG_HUB_CX_INT, true }, { "hub_aon", GPUCC_DEBUG_HUB_AON, true },
+		{ "cb", GPUCC_DEBUG_CB, true }, { "cxo_aon", GPUCC_DEBUG_CXO_AON, false },
+		{ "gx_gmu (should be off)", GPUCC_DEBUG_GX_GMU, false }, { "ahb, THE ONE IN QUESTION,", GPUCC_DEBUG_AHB, false },
 	};
 	uint32_t hz, ahb_hz = MEASURE_FAILED;
+
+	if (gpu_profile != NULL && gpu_profile->gcc_debug_gpucc == 0) {
+		printf("adreno: %u: the clocks are not measured: this GPU's place in the debug multiplexer is not known\n", step);
+		return true;
+	}
 
 	announce("measure the GPU block's clocks with the SoC's frequency counter (the debug registers of gcc and of "
 	    "gpucc)");
@@ -855,6 +889,9 @@ measure_clocks(void)
 		return false;
 	}
 	for (unsigned i = 0; i < sizeof(clocks) / sizeof(clocks[0]); i++) {
+		if (clocks[i].hub && !GPUCC_HAS_HUB) {
+			continue;
+		}
 		hz = measure_quietly(clocks[i].select);
 		if (hz == MEASURE_FAILED) {
 			printf("adreno: %u: measured: %s: the counter did not finish\n", step, clocks[i].name);
@@ -1060,7 +1097,7 @@ step_rscc(void)
 /* ---- steps 8 and 9: the SMMU --------------------------------------------------------------------------- */
 
 /*
- * dt: kgsl-smmu@3da0000 (qcom,qsmmu-v500: an Arm MMU-500), 0x20000 long, with "qcom,skip-init":
+ * dt: kgsl-smmu@3da0000 (qcom,qsmmu-v500: an Arm MMU-500), 0x20000 long (SM8250's: 0x10000), with "qcom,skip-init":
  * the vendor's driver leaves its stream table as it finds it. Its streams (dt: qcom,kgsl-iommu
  * and qcom,gmu, "iommus"): 0 the GPU, 1 its low-priority twin, 2 secure content, 5 the GMU.
  * The global registers here are the ones the hypervisor imitates; offsets: arm-smmu.h.
@@ -1432,6 +1469,9 @@ space_stream(struct gpu_space *space, uint32_t match, uint32_t stream)
 	return true;
 }
 
+/* the 3D core's entry of the stream table matches its second stream too (space_on) */
+static bool core_takes_stream1;
+
 /* Give a context our tables and send a stream through it; `match` is the entry of the stream table to use. */
 static bool
 space_on(struct gpu_space *space, uint32_t match, uint32_t stream)
@@ -1464,9 +1504,22 @@ space_on(struct gpu_space *space, uint32_t match, uint32_t stream)
 	put(&smmu, "cb sctlr", context + SMMU_CB_SCTLR, SMMU_SCTLR_ON | space->control);
 	put(&smmu, "s2cr", SMMU_S2CR(match), space->context);
 	put(&smmu, "smr", SMMU_SMR(match), SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | stream);
+	/*
+	 * The hypervisor takes a match only as the device tree has it. On the A660's phone that is stream 0 with the mask
+	 * 0x400; on SM8250's (gfx3d_user: iommus = <0 0x401>) streams 0 and 1 in one entry, and 0x400 alone reads back 0.
+	 */
+	if (stream == 0 && rd(smmu.base + SMMU_SMR(match)) == 0) {
+		printf("adreno: %u: the hypervisor refuses stream 0 alone: streams 0 and 1 together (mask 0x401), as the device "
+		    "tree has them here\n", step);
+		put(&smmu, "smr", SMMU_SMR(match), SMMU_SMR_VALID | (SMMU_STREAM_MASK | 1) << 16);
+		if (get(&smmu, "smr", SMMU_SMR(match)) == (SMMU_SMR_VALID | (SMMU_STREAM_MASK | 1) << 16)) {
+			core_takes_stream1 = true;
+		}
+	}
 
 	/* the global ones are the hypervisor's to grant: see what it made of them */
-	if (get(&smmu, "smr", SMMU_SMR(match)) != (SMMU_SMR_VALID | SMMU_STREAM_MASK << 16 | stream) ||
+	if (get(&smmu, "smr", SMMU_SMR(match)) != (SMMU_SMR_VALID | (stream == 0 && core_takes_stream1 ? SMMU_STREAM_MASK | 1 :
+	    SMMU_STREAM_MASK) << 16 | stream) ||
 	    (get(&smmu, "s2cr", SMMU_S2CR(match)) & 0x300ff) != space->context ||
 	    (get(&smmu, "cbar", smmu_page + SMMU_CBAR(space->context)) & 0x30000) != (SMMU_CBAR_STAGE_1 & 0x30000) ||
 	    !(get(&smmu, "cb sctlr", context + SMMU_CB_SCTLR) & 1) ||
@@ -1625,7 +1678,7 @@ zap_header(uint64_t *phys)
 	uint64_t size = 0;
 	uint32_t segments, hashes;
 
-	header = image_file(gpu_profile ? gpu_profile->firmware_directory : "fw", "a660_zap.mdt", &size);
+	header = image_file(gpu_profile ? gpu_profile->firmware_directory : "fw", fw_name("zap.mdt"), &size);
 	if (header == NULL) {
 		return false;
 	}
@@ -1725,7 +1778,7 @@ step_gmu_space(void)
 		return false;
 	}
 	announce("find the GMU's firmware, fw/a660_gmu.bin, in the small image, and make the memory it asks for");
-	gmu_firmware = image_file(gpu_profile ? gpu_profile->firmware_directory : "fw", "a660_gmu.bin", &gmu_firmware_size);
+	gmu_firmware = image_file(gpu_profile ? gpu_profile->firmware_directory : "fw", fw_name("gmu.bin"), &gmu_firmware_size);
 	if (gmu_firmware == NULL) {
 		return false;
 	}
@@ -2583,7 +2636,7 @@ step_core_space(void)
 		printf("adreno: gpu_private=1: the ring and the fences are the core's privileged accesses' alone\n");
 	}
 	announce("make the 3D core's memory: its ring, its microcode (fw/a660_sqe.fw), a page to try writing to");
-	microcode = image_file(gpu_profile ? gpu_profile->firmware_directory : "fw", "a660_sqe.fw", &size);
+	microcode = image_file(gpu_profile ? gpu_profile->firmware_directory : "fw", fw_name("sqe.fw"), &size);
 	if (microcode == NULL || size < 8 || size > 0x40000 ||
 	    !block_new(&core_space, &core_ring, CORE_RING_ADDRESS, CORE_RING_SIZE, kernels) ||
 	    !block_new(&core_space, &core_sqe, CORE_SQE_ADDRESS, (uint32_t)size - 4, PTE_CORE | PTE_READ_ONLY) ||
@@ -2598,7 +2651,9 @@ step_core_space(void)
 	if (!space_on(&core_space, CORE_MATCH, CORE_STREAM)) {
 		return false;
 	}
-	if (stream1 == 2) {
+	if (core_takes_stream1) {
+		printf("adreno: %u: the core's second stream goes with its first: adreno_stream1 does not apply\n", step);
+	} else if (stream1 == 2) {
 		if ((second_space.root = space_new_table(&second_space)) == NULL) {
 			return false;
 		}
@@ -2665,7 +2720,7 @@ step_zap_load(void)
 	announce("ask TrustZone to give up a zap shader that a kernel before this one may have left");
 	printf("adreno: %u: %s\n", step, zap_unload() ? "TrustZone has given up what it had (it says so with none, too)" :
 	    "TRUSTZONE DOES NOT GIVE IT UP: the next answers tell whether it keeps one");
-	segment = image_file(gpu_profile ? gpu_profile->firmware_directory : "fw", "a660_zap.b02", &size);
+	segment = image_file(gpu_profile ? gpu_profile->firmware_directory : "fw", fw_name("zap.b02"), &size);
 	if (segment == NULL || size == 0 || size > 0x1000) {
 		return false;
 	}
@@ -2752,7 +2807,9 @@ step_core_start(void)
 	put(&gpu, "uche_cache_ways", UCHE_CACHE_WAYS, 0x4);
 	put(&gpu, "cp_roq_thresholds_2", CP_ROQ_THRESHOLDS_2, 0x02000140);
 	put(&gpu, "cp_roq_thresholds_1", CP_ROQ_THRESHOLDS_1, 0x8040362c);
-	put(&gpu, "cp_lpac_prog_fifo_size", CP_LPAC_PROG_FIFO_SIZE, 0x20);
+	if (GPU_IS_A660_FAMILY) {
+		put(&gpu, "cp_lpac_prog_fifo_size", CP_LPAC_PROG_FIFO_SIZE, 0x20);
+	}
 	put(&gpu, "cp_mem_pool_size", CP_MEM_POOL_SIZE, 128);
 	put(&gpu, "pc_dbg_eco_cntl", PC_DBG_ECO_CNTL, (gpu_profile ? gpu_profile->primitive_fifo : 0x00200000) | 0x200);
 	put(&gpu, "cp_ahb_cntl", CP_AHB_CNTL, 1);
@@ -2773,8 +2830,10 @@ step_core_start(void)
 	if (gpu_profile != NULL && gpu_profile->uche_cmdq_config != 0) {
 		put(&gpu, "uche_cmdq_config", GPU_WORD(0x0e3c), gpu_profile->uche_cmdq_config);
 	}
-	put(&gpu, "cp_chicken_dbg", CP_CHICKEN_DBG, 1);
-	put(&gpu, "rbbm_gbif_client_qos_cntl", RBBM_GBIF_CLIENT_QOS_CNTL, 0);
+	if (GPU_IS_A660_FAMILY) {
+		put(&gpu, "cp_chicken_dbg", CP_CHICKEN_DBG, 1);
+		put(&gpu, "rbbm_gbif_client_qos_cntl", RBBM_GBIF_CLIENT_QOS_CNTL, 0);
+	}
 	put(&gpu, "cp_apriv_cntl", CP_APRIV_CNTL, 1u << 6 | 1u << 5 | 1u << 3 | 1u << 2 | 1u << 1);
 	put(&gpu, "rb_dbg_eco_cntl", RB_DBG_ECO_CNTL, 0x04100000);     /* Mesa's value for this GPU */
 	/*
@@ -3026,7 +3085,7 @@ stale_stop(void)
 	 * or failed in it, leaves CX on with them off -- and a register of a block whose clock is off hangs the bus. Then CX
 	 * alone is switched off: a GMU without its clock does not run anyway.)
 	 */
-	if (!gpucc_running(GPUCC_CX_GMU_CBCR) || !gpucc_running(GPUCC_HUB_AON_CBCR) || !ahb_running()) {
+	if (!gpucc_running(GPUCC_CX_GMU_CBCR) || (GPUCC_HAS_HUB && !gpucc_running(GPUCC_HUB_AON_CBCR)) || !ahb_running()) {
 		printf("adreno: %u: the GMU's clocks are off: the GMU, the RSCC and the SMMU are not touched, CX alone switched off\n",
 		    step);
 		put(&gpucc, "cx_gdscr", GPUCC_CX_GDSCR, rd(gpucc.base + GPUCC_CX_GDSCR) | GDSC_SW_COLLAPSE);
@@ -4393,7 +4452,7 @@ hakios_display_scan(uint32_t *frame, uint32_t *line)
 static bool
 start_by_itself(void)
 {
-	static const char *const files[] = { "a660_gmu.bin", "a660_sqe.fw", "a660_zap.mdt", "a660_zap.b02" };
+	static const char *const files[] = { "gmu.bin", "sqe.fw", "zap.mdt", "zap.b02" };      /* after the prefix */
 	/* where the steps read it from: the profile's firmware directory (gpu { } firmware) */
 	const char *directory = gpu_profile ? gpu_profile->firmware_directory : "fw";
 	const char *missing = NULL;
@@ -4405,8 +4464,8 @@ start_by_itself(void)
 	}
 	image_asked_quietly = true;
 	for (unsigned i = 0; i < sizeof(files) / sizeof(files[0]) && missing == NULL; i++) {
-		if (image_file(directory, files[i], &size) == NULL) {
-			missing = files[i];
+		if (image_file(directory, fw_name(files[i]), &size) == NULL) {
+			missing = fw_name(files[i]);
 		}
 	}
 	image_asked_quietly = false;
@@ -4448,6 +4507,7 @@ blocks_of_board(void)
 	cx_misc.phys = board->adreno.cx_misc;
 	rscc.phys = board->adreno.rscc;
 	smmu.phys = board->adreno.smmu;
+	smmu.size = board->adreno.smmu_size ? board->adreno.smmu_size : 0x20000;
 	pdc.phys = board->adreno.pdc;
 	tsens.phys = board->adreno.tsens;
 	return true;
